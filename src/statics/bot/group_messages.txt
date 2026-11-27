@@ -1,0 +1,16 @@
+👋 Hello everyone! I'm *{bot}*, the assistant of *{group}*. I welcome new members, keep the chat tidy and share useful reminders here.
+---
+📌 *Friendly reminder*
+Please be respectful, avoid spam and do not share invite links to other groups. Admins may remove messages that break these rules.
+---
+💬 *Let's keep the conversation going!*
+Share something you learned today, ask a question, or tell the group what you are working on.
+---
+🌟 *New here?*
+Say hi and tell us a little about yourself: your name, where you are from and what brings you to *{group}*.
+---
+🛡️ *Stay safe online*
+Never share OTP codes, passwords or banking details with anyone, even if they claim to be an admin.
+---
+ℹ️ *About this group*
+*{group}* is looked after by *{bot}*. The bot greets new members with a welcome card and warns about spam and unwanted links.

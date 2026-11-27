@@ -1,0 +1,235 @@
+package mcp
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/stretchr/testify/require"
+)
+
+func compileSchema(t *testing.T, raw string) *jsonschema.Schema {
+	t.Helper()
+	doc, err := jsonschema.UnmarshalJSON(strings.NewReader(raw))
+	require.NoError(t, err)
+	c := jsonschema.NewCompiler()
+	require.NoError(t, c.AddResource("schema.json", doc))
+	s, err := c.Compile("schema.json")
+	require.NoError(t, err)
+	return s
+}
+
+func validate(t *testing.T, s *jsonschema.Schema, payload string) error {
+	t.Helper()
+	v, err := jsonschema.UnmarshalJSON(strings.NewReader(payload))
+	require.NoError(t, err)
+	return s.Validate(v)
+}
+
+func TestSchemas(t *testing.T) {
+	tests := []struct {
+		name    string
+		schema  string
+		payload string
+		wantErr bool
+	}{
+		// ---- whatsapp_send ----
+		{"send text ok", sendSchema, `{"type":"text","phone":"628","message":"hi"}`, false},
+		{"send text missing message", sendSchema, `{"type":"text","phone":"628"}`, true},
+		{"send missing phone", sendSchema, `{"type":"text","message":"hi"}`, true},
+		{"send bad type", sendSchema, `{"type":"fax","phone":"628"}`, true},
+		{"send image ok", sendSchema, `{"type":"image","phone":"628","image_url":"http://x/a.png","caption":"c"}`, false},
+		{"send image missing url", sendSchema, `{"type":"image","phone":"628"}`, true},
+		{"send video ok", sendSchema, `{"type":"video","phone":"628","video_url":"http://x/a.mp4"}`, false},
+		{"send video missing url", sendSchema, `{"type":"video","phone":"628"}`, true},
+		{"send audio ok", sendSchema, `{"type":"audio","phone":"628","audio_url":"http://x/a.ogg","ptt":true}`, false},
+		{"send audio missing url", sendSchema, `{"type":"audio","phone":"628"}`, true},
+		{"send document ok", sendSchema, `{"type":"document","phone":"628","file_url":"http://x/a.pdf"}`, false},
+		{"send document missing url", sendSchema, `{"type":"document","phone":"628"}`, true},
+		{"send sticker ok", sendSchema, `{"type":"sticker","phone":"628","sticker_url":"http://x/a.png"}`, false},
+		{"send sticker missing url", sendSchema, `{"type":"sticker","phone":"628"}`, true},
+		{"send location ok", sendSchema, `{"type":"location","phone":"628","latitude":"-6.2","longitude":"106.8"}`, false},
+		{"send location missing lng", sendSchema, `{"type":"location","phone":"628","latitude":"-6.2"}`, true},
+		{"send contact ok", sendSchema, `{"type":"contact","phone":"628","contact_name":"A","contact_phone":"629"}`, false},
+		{"send contact missing name", sendSchema, `{"type":"contact","phone":"628","contact_phone":"629"}`, true},
+		{"send poll ok", sendSchema, `{"type":"poll","phone":"628","question":"q","options":["a","b"]}`, false},
+		{"send poll one option", sendSchema, `{"type":"poll","phone":"628","question":"q","options":["a"]}`, true},
+		{"send link ok", sendSchema, `{"type":"link","phone":"628","link":"http://x","caption":"c"}`, false},
+		{"send link missing caption", sendSchema, `{"type":"link","phone":"628","link":"http://x"}`, true},
+		{"send forward ok", sendSchema, `{"type":"forward","phone":"628","message_id":"M1"}`, false},
+		{"send forward missing id", sendSchema, `{"type":"forward","phone":"628"}`, true},
+		{"send with device_id", sendSchema, `{"type":"text","phone":"628","message":"hi","device_id":"dev2"}`, false},
+		{"send scheduled", sendSchema, `{"type":"text","phone":"628","message":"hi","scheduled_at":"2026-09-22T10:00:00Z","timezone":"UTC","recurrence":"once"}`, false},
+		{"send weekly integer weekdays", sendSchema, `{"type":"text","phone":"628","message":"hi","scheduled_at":"2026-09-22T10:00:00Z","timezone":"UTC","recurrence":"weekly","weekdays":[1,3]}`, false},
+		{"send weekly string weekdays", sendSchema, `{"type":"text","phone":"628","message":"hi","scheduled_at":"2026-09-22T10:00:00Z","timezone":"UTC","recurrence":"weekly","weekdays":["1"]}`, true},
+		{"send weekday out of range", sendSchema, `{"type":"text","phone":"628","message":"hi","recurrence":"weekly","weekdays":[7]}`, true},
+		{"send poll max_answer zero", sendSchema, `{"type":"poll","phone":"628","question":"q","options":["a","b"],"max_answer":0}`, true},
+		{"send forward duration allowed", sendSchema, `{"type":"forward","phone":"628","message_id":"M1","duration":604800}`, false},
+		{"send forward duration not allowed", sendSchema, `{"type":"forward","phone":"628","message_id":"M1","duration":3600}`, true},
+		{"send interactive buttons ok", sendSchema, `{"type":"interactive","phone":"628","body":"b","buttons":[{"name":"quick_reply","params":{"display_text":"Y","id":"y"}}]}`, false},
+		{"send interactive cards ok", sendSchema, `{"type":"interactive","phone":"628","body":"b","cards":[{"body":"a","buttons":[{"name":"quick_reply","params":{}}]},{"body":"b","buttons":[{"name":"quick_reply","params":{}}]}]}`, false},
+		{"send interactive missing body", sendSchema, `{"type":"interactive","phone":"628","buttons":[{"name":"quick_reply","params":{}}]}`, true},
+		{"send interactive neither buttons nor cards", sendSchema, `{"type":"interactive","phone":"628","body":"b"}`, true},
+		{"send interactive both buttons and cards", sendSchema, `{"type":"interactive","phone":"628","body":"b","buttons":[{"name":"quick_reply","params":{}}],"cards":[{"body":"a","buttons":[{"name":"quick_reply","params":{}}]},{"body":"b","buttons":[{"name":"quick_reply","params":{}}]}]}`, true},
+		{"send interactive unknown button", sendSchema, `{"type":"interactive","phone":"628","body":"b","buttons":[{"name":"fax","params":{}}]}`, true},
+		{"send interactive params not object", sendSchema, `{"type":"interactive","phone":"628","body":"b","buttons":[{"name":"quick_reply","params":"x"}]}`, true},
+		{"send interactive card unknown button", sendSchema, `{"type":"interactive","phone":"628","body":"b","cards":[{"body":"a","buttons":[{"name":"fax","params":{}}]},{"body":"b","buttons":[{"name":"quick_reply","params":{}}]}]}`, true},
+		{"send interactive card send_location", sendSchema, `{"type":"interactive","phone":"628","body":"b","cards":[{"body":"a","buttons":[{"name":"send_location","params":{}}]},{"body":"b","buttons":[{"name":"quick_reply","params":{}}]}]}`, true},
+		{"send presence ok without phone", sendSchema, `{"type":"presence","presence":"available"}`, false},
+		{"send presence missing value", sendSchema, `{"type":"presence"}`, true},
+		{"send presence bad value", sendSchema, `{"type":"presence","presence":"busy"}`, true},
+		{"send chat_presence ok", sendSchema, `{"type":"chat_presence","phone":"628","action":"start"}`, false},
+		{"send chat_presence missing action", sendSchema, `{"type":"chat_presence","phone":"628"}`, true},
+		{"send chat_presence bad action", sendSchema, `{"type":"chat_presence","phone":"628","action":"record"}`, true},
+		{"send chat_presence missing phone", sendSchema, `{"type":"chat_presence","action":"start"}`, true},
+		{"send text duration allowed", sendSchema, `{"type":"text","phone":"628","message":"hi","duration":86400}`, false},
+		{"send image reply ok", sendSchema, `{"type":"image","phone":"628","image_url":"http://x/a.png","reply_message_id":"R1"}`, false},
+		{"send interactive one card", sendSchema, `{"type":"interactive","phone":"628","body":"b","cards":[{"body":"a","buttons":[{"name":"quick_reply","params":{}}]}]}`, true},
+
+		// ---- whatsapp_schedule ----
+		{"schedule list", scheduleSchema, `{"action":"list"}`, false},
+		{"schedule get", scheduleSchema, `{"action":"get","schedule_id":"s1"}`, false},
+		{"schedule get missing id", scheduleSchema, `{"action":"get"}`, true},
+
+		// ---- whatsapp_message ----
+		{"msg react ok", messageSchema, `{"action":"react","phone":"628","message_id":"M1","emoji":"👍"}`, false},
+		{"msg react no emoji ok (removes reaction)", messageSchema, `{"action":"react","phone":"628","message_id":"M1"}`, false},
+		{"msg edit ok", messageSchema, `{"action":"edit","phone":"628","message_id":"M1","message":"new"}`, false},
+		{"msg edit with link ok", messageSchema, `{"action":"edit","phone":"628","message_id":"M1","message":"new","link":"https://example.com"}`, false},
+		{"msg edit link not string", messageSchema, `{"action":"edit","phone":"628","message_id":"M1","message":"new","link":1}`, true},
+		{"msg edit missing message", messageSchema, `{"action":"edit","phone":"628","message_id":"M1"}`, true},
+		{"msg revoke ok", messageSchema, `{"action":"revoke","phone":"628","message_id":"M1"}`, false},
+		{"msg delete ok", messageSchema, `{"action":"delete","phone":"628","message_id":"M1"}`, false},
+		{"msg mark_read ok", messageSchema, `{"action":"mark_read","phone":"628","message_id":"M1"}`, false},
+		{"msg mark_played ok", messageSchema, `{"action":"mark_played","phone":"628","message_id":"M1"}`, false},
+		{"msg star ok", messageSchema, `{"action":"star","phone":"628","message_id":"M1"}`, false},
+		{"msg unstar ok", messageSchema, `{"action":"unstar","phone":"628","message_id":"M1"}`, false},
+		{"msg download_media ok", messageSchema, `{"action":"download_media","phone":"628","message_id":"M1"}`, false},
+		{"msg missing message_id", messageSchema, `{"action":"react","phone":"628"}`, true},
+		{"msg bad action", messageSchema, `{"action":"pin","phone":"628","message_id":"M1"}`, true},
+
+		// ---- whatsapp_chat ----
+		{"chat list_chats ok", chatSchema, `{"action":"list_chats","limit":10,"search":"bob"}`, false},
+		{"chat list_contacts ok", chatSchema, `{"action":"list_contacts"}`, false},
+		{"chat get_messages ok", chatSchema, `{"action":"get_messages","chat_jid":"628@s.whatsapp.net","media_only":true}`, false},
+		{"chat get_messages missing jid", chatSchema, `{"action":"get_messages"}`, true},
+		{"chat archive ok", chatSchema, `{"action":"archive","chat_jid":"628@s.whatsapp.net","archived":true}`, false},
+		{"chat archive missing flag", chatSchema, `{"action":"archive","chat_jid":"628@s.whatsapp.net"}`, true},
+		{"chat bad action", chatSchema, `{"action":"nuke"}`, true},
+		{"chat pin ok", chatSchema, `{"action":"pin","chat_jid":"628@s.whatsapp.net","pinned":false}`, false},
+		{"chat pin missing flag", chatSchema, `{"action":"pin","chat_jid":"628@s.whatsapp.net"}`, true},
+		{"chat set_disappearing ok", chatSchema, `{"action":"set_disappearing","chat_jid":"628@s.whatsapp.net","timer_seconds":0}`, false},
+		{"chat set_disappearing missing timer", chatSchema, `{"action":"set_disappearing","chat_jid":"628@s.whatsapp.net"}`, true},
+		{"chat set_disappearing bad timer", chatSchema, `{"action":"set_disappearing","chat_jid":"628@s.whatsapp.net","timer_seconds":3600}`, true},
+		{"chat request_history ok", chatSchema, `{"action":"request_history","chat_jid":"628@s.whatsapp.net"}`, false},
+		{"chat request_history missing jid", chatSchema, `{"action":"request_history"}`, true},
+		{"chat request_history count over max", chatSchema, `{"action":"request_history","chat_jid":"628@s.whatsapp.net","count":501}`, true},
+		{"chat list_chats limit at max", chatSchema, `{"action":"list_chats","limit":100}`, false},
+		{"chat list_chats limit over max", chatSchema, `{"action":"list_chats","limit":101}`, true},
+		{"chat list_chats limit zero", chatSchema, `{"action":"list_chats","limit":0}`, true},
+		{"chat list_chats negative offset", chatSchema, `{"action":"list_chats","offset":-1}`, true},
+		{"chat get_messages limit over max", chatSchema, `{"action":"get_messages","chat_jid":"628@s.whatsapp.net","limit":500}`, true},
+
+		// ---- whatsapp_newsletter ----
+		{"newsletter follow ok", newsletterSchema, `{"action":"follow","newsletter_id":"1@newsletter"}`, false},
+		{"newsletter follow missing id", newsletterSchema, `{"action":"follow"}`, true},
+		{"newsletter info by id", newsletterSchema, `{"action":"info","newsletter_id":"1@newsletter"}`, false},
+		{"newsletter info by invite", newsletterSchema, `{"action":"info","invite":"0029Va"}`, false},
+		{"newsletter info missing key", newsletterSchema, `{"action":"info"}`, true},
+		{"newsletter info both keys", newsletterSchema, `{"action":"info","newsletter_id":"1@newsletter","invite":"0029Va"}`, true},
+		{"newsletter directory ok", newsletterSchema, `{"action":"directory","view":"TRENDING","country_codes":["BR"]}`, false},
+		{"newsletter directory bad view", newsletterSchema, `{"action":"directory","view":"HOT","country_codes":["BR"]}`, true},
+		{"newsletter directory featured", newsletterSchema, `{"action":"directory","view":"FEATURED","country_codes":["BR"]}`, false},
+		{"newsletter directory search only", newsletterSchema, `{"action":"directory","search_text":"news"}`, false},
+		{"newsletter directory missing country", newsletterSchema, `{"action":"directory","view":"POPULAR"}`, true},
+		{"newsletter directory empty country", newsletterSchema, `{"action":"directory","view":"POPULAR","country_codes":[]}`, true},
+		{"newsletter directory bad category", newsletterSchema, `{"action":"directory","search_text":"x","categories":["POLITICS"]}`, true},
+		{"newsletter updates ok", newsletterSchema, `{"action":"message_updates","newsletter_id":"1@newsletter","after":10}`, false},
+		{"newsletter updates missing after", newsletterSchema, `{"action":"message_updates","newsletter_id":"1@newsletter"}`, true},
+		{"newsletter updates zero after", newsletterSchema, `{"action":"message_updates","newsletter_id":"1@newsletter","after":0}`, true},
+		{"newsletter messages count too high", newsletterSchema, `{"action":"messages","newsletter_id":"1@newsletter","count":101}`, true},
+		{"newsletter live list ok", newsletterSchema, `{"action":"live_updates_list"}`, false},
+		{"newsletter live subscribe missing id", newsletterSchema, `{"action":"live_updates_subscribe"}`, true},
+		// ---- whatsapp_group ----
+		{"group create ok", groupSchema, `{"action":"create","title":"T","participants":["628"]}`, false},
+		{"group create missing title", groupSchema, `{"action":"create"}`, true},
+		{"group create missing participants", groupSchema, `{"action":"create","title":"T"}`, true},
+		{"group info_from_link ok", groupSchema, `{"action":"info_from_link","invite_link":"https://chat.whatsapp.com/x"}`, false},
+		{"group info_from_link missing link", groupSchema, `{"action":"info_from_link"}`, true},
+		{"group set_photo ok", groupSchema, `{"action":"set_photo","group_id":"123@g.us","photo_url":"https://x/p.jpg"}`, false},
+		{"group set_photo missing url", groupSchema, `{"action":"set_photo","group_id":"123@g.us"}`, true},
+		{"group remove_photo ok", groupSchema, `{"action":"remove_photo","group_id":"123@g.us"}`, false},
+		{"group remove_photo missing id", groupSchema, `{"action":"remove_photo"}`, true},
+		{"group create empty participants", groupSchema, `{"action":"create","title":"T","participants":[]}`, true},
+		{"group add blank participant", groupSchema, `{"action":"add_participants","group_id":"123@g.us","participants":[""]}`, true},
+		{"group join empty link", groupSchema, `{"action":"join_with_link","invite_link":""}`, true},
+		{"group set_photo empty url", groupSchema, `{"action":"set_photo","group_id":"123@g.us","photo_url":""}`, true},
+		{"group join ok", groupSchema, `{"action":"join_with_link","invite_link":"http://chat.whatsapp.com/x"}`, false},
+		{"group join missing link", groupSchema, `{"action":"join_with_link"}`, true},
+		{"group leave ok", groupSchema, `{"action":"leave","group_id":"123@g.us"}`, false},
+		{"group leave missing id", groupSchema, `{"action":"leave"}`, true},
+		{"group info ok", groupSchema, `{"action":"info","group_id":"123@g.us"}`, false},
+		{"group participants ok", groupSchema, `{"action":"participants","group_id":"123@g.us"}`, false},
+		{"group add ok", groupSchema, `{"action":"add_participants","group_id":"123@g.us","participants":["628"]}`, false},
+		{"group add missing participants", groupSchema, `{"action":"add_participants","group_id":"123@g.us"}`, true},
+		{"group remove ok", groupSchema, `{"action":"remove_participants","group_id":"123@g.us","participants":["628"]}`, false},
+		{"group promote ok", groupSchema, `{"action":"promote","group_id":"123@g.us","participants":["628"]}`, false},
+		{"group demote ok", groupSchema, `{"action":"demote","group_id":"123@g.us","participants":["628"]}`, false},
+		{"group invite_link ok", groupSchema, `{"action":"invite_link","group_id":"123@g.us","reset":true}`, false},
+		{"group set_name ok", groupSchema, `{"action":"set_name","group_id":"123@g.us","name":"N"}`, false},
+		{"group set_name missing name", groupSchema, `{"action":"set_name","group_id":"123@g.us"}`, true},
+		{"group set_name too long", groupSchema, `{"action":"set_name","group_id":"123@g.us","name":"abcdefghijklmnopqrstuvwxyz"}`, true},
+		{"group set_topic ok", groupSchema, `{"action":"set_topic","group_id":"123@g.us","topic":"T"}`, false},
+		{"group set_settings announce", groupSchema, `{"action":"set_settings","group_id":"123@g.us","announce":true}`, false},
+		{"group set_settings locked", groupSchema, `{"action":"set_settings","group_id":"123@g.us","locked":false}`, false},
+		{"group set_settings neither", groupSchema, `{"action":"set_settings","group_id":"123@g.us"}`, true},
+		{"group join_requests ok", groupSchema, `{"action":"join_requests","group_id":"123@g.us"}`, false},
+		{"group manage_join_requests ok", groupSchema, `{"action":"manage_join_requests","group_id":"123@g.us","participants":["628"],"request_action":"approve"}`, false},
+		{"group manage_join_requests bad verb", groupSchema, `{"action":"manage_join_requests","group_id":"123@g.us","participants":["628"],"request_action":"ban"}`, true},
+		{"group manage_join_requests missing verb", groupSchema, `{"action":"manage_join_requests","group_id":"123@g.us","participants":["628"]}`, true},
+
+		// ---- whatsapp_app ----
+		{"app status ok", appSchema, `{"action":"status"}`, false},
+		{"app login_qr ok", appSchema, `{"action":"login_qr"}`, false},
+		{"app login_code ok", appSchema, `{"action":"login_code","phone":"+628123"}`, false},
+		{"app login_code missing phone", appSchema, `{"action":"login_code"}`, true},
+		{"app logout ok", appSchema, `{"action":"logout"}`, false},
+		{"app reconnect ok", appSchema, `{"action":"reconnect"}`, false},
+		{"app bad action", appSchema, `{"action":"restart"}`, true},
+
+		// ---- whatsapp_user ----
+		{"user info ok", userSchema, `{"action":"info","phone":"628"}`, false},
+		{"user info missing phone", userSchema, `{"action":"info"}`, true},
+		{"user check ok", userSchema, `{"action":"check","phone":"628"}`, false},
+		{"user check missing phone", userSchema, `{"action":"check"}`, true},
+		{"user business_profile missing phone", userSchema, `{"action":"business_profile"}`, true},
+		{"user avatar ok", userSchema, `{"action":"avatar","phone":"628","is_preview":true,"is_community":false}`, false},
+		{"user avatar missing phone", userSchema, `{"action":"avatar"}`, true},
+		{"user subscribe_presence missing phone", userSchema, `{"action":"subscribe_presence"}`, true},
+		{"user set_push_name ok", userSchema, `{"action":"set_push_name","push_name":"Aldo"}`, false},
+		{"user set_push_name missing name", userSchema, `{"action":"set_push_name"}`, true},
+		{"user set_push_name empty name", userSchema, `{"action":"set_push_name","push_name":""}`, true},
+		{"user my_privacy ok", userSchema, `{"action":"my_privacy"}`, false},
+		{"user my_groups ok", userSchema, `{"action":"my_groups"}`, false},
+		{"user my_newsletters ok", userSchema, `{"action":"my_newsletters"}`, false},
+		{"user my_contacts_detailed ok", userSchema, `{"action":"my_contacts_detailed","device_id":"dev2"}`, false},
+		{"user bad action", userSchema, `{"action":"change_avatar"}`, true},
+	}
+
+	// compile each schema once
+	compiled := map[string]*jsonschema.Schema{}
+	for _, raw := range []string{sendSchema, scheduleSchema, messageSchema, chatSchema, groupSchema, appSchema, newsletterSchema, userSchema} {
+		compiled[raw] = compileSchema(t, raw)
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validate(t, compiled[tt.schema], tt.payload)
+			if tt.wantErr {
+				require.Error(t, err)
+			} else {
+				require.NoError(t, err)
+			}
+		})
+	}
+}
