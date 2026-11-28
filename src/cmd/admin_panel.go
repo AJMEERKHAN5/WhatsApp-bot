@@ -25,10 +25,6 @@ func registerAdminPanelRoute(apiGroup fiber.Router) {
 		return c.Next()
 	}
 
-	panelPath := strings.TrimRight(config.AppBasePath, "/") + "/admin-panel/"
-	apiGroup.Get("/admin-panel", requireAdminPanelAuth, func(c fiber.Ctx) error {
-		return c.Redirect().Status(fiber.StatusFound).To(panelPath)
-	})
 	servePanel := func(c fiber.Ctx) error {
 		content, err := adminPanelFiles.ReadFile("adminpanel/index.html")
 		if err != nil {
@@ -40,6 +36,13 @@ func registerAdminPanelRoute(apiGroup fiber.Router) {
 		c.Type("html", "utf-8")
 		return c.Send(content)
 	}
+	// Serve the panel directly on every spelling of its URL. Do NOT add a
+	// redirect from "/admin-panel" to "/admin-panel/": Fiber's default
+	// (non-strict) routing treats trailing slashes as equivalent, so the
+	// redirect route also matches "/admin-panel/" itself and answers it
+	// with a redirect to the same URL — an infinite loop that browsers
+	// report as ERR_TOO_MANY_REDIRECTS.
+	apiGroup.Get("/admin-panel", requireAdminPanelAuth, servePanel)
 	apiGroup.Get("/admin-panel/", requireAdminPanelAuth, servePanel)
 	apiGroup.Get("/admin-panel/index.html", requireAdminPanelAuth, servePanel)
 }
